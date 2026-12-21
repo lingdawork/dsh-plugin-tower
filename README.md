@@ -2,13 +2,15 @@
 > This project authorizes [DSH Plugin](https://dsh-plugin.org/) to list this repository and display its plugin information.
 > 分类 / Category：工作流与自动化（`workflow`）
 
+> 仓库已迁至 `github.com/lingdawork/dsh-plugin-tower`。npm 包名不变（`dsh-plugin-tower`），已发布版本可继续安装。
+
 # 塔台 Tower
 
 **同时开多个 Agent 会话时，一屏看清谁在跑、谁卡住、谁在等你放行，并就地处理。**
 
 DSH 右侧栏的本地值守台。**装一个包、零配置、不接管 Agent**；单机可用，不需要 Hub，不需要额外模型。
 
-![塔台 Tower 界面预览](https://raw.githubusercontent.com/lingda-ai/dsh-plugin-tower/main/docs/assets/tower-cover.png)
+![塔台 Tower 界面预览](https://raw.githubusercontent.com/lingdawork/dsh-plugin-tower/main/docs/assets/tower-cover.png)
 
 ## 30 秒安装
 
@@ -22,7 +24,7 @@ dsh plugin --profile web add dsh-plugin-tower
 
 ## 30 秒看懂
 
-![塔台 30 秒演示](https://raw.githubusercontent.com/lingda-ai/dsh-plugin-tower/main/docs/assets/tower-demo.gif)
+![塔台 30 秒演示](https://raw.githubusercontent.com/lingdawork/dsh-plugin-tower/main/docs/assets/tower-demo.gif)
 
 ## 它解决什么问题
 
@@ -122,7 +124,7 @@ dsh plugin --profile web add dsh-plugin-tower
 审计是否在记录、系统通知权限与开关、提示音、策略警告、上次取数是否正常。全部正常只显示一个绿点；
 有异常时自动展开并在标题上标出要留意的项数。只看本机状态，不发外网请求。
 
-> 塔台可以独立使用，不依赖其它插件。若还想看成本、预算、回放和备份，可按需再装：[账本](https://github.com/lingda-ai/dsh-plugin-ledger) · [航油](https://github.com/lingda-ai/dsh-plugin-quota) · [黑匣子](https://github.com/lingda-ai/dsh-plugin-replay) · [机库](https://github.com/lingda-ai/dsh-plugin-vault) · [空港](https://github.com/lingda-ai/dsh-plugin-skyport)；一次装齐五个面板可用元包 `@lingda-ai/dsh-plugin-skyport-kit`。链路 `dsh-plugin-hublink` 需接 Hub，单独装。
+> 塔台可以独立使用，不依赖其它插件。若还想看成本、预算、回放和备份，可按需再装：[账本](https://github.com/lingdawork/dsh-plugin-ledger) · [航油](https://github.com/lingdawork/dsh-plugin-quota) · [黑匣子](https://github.com/lingdawork/dsh-plugin-replay) · [机库](https://github.com/lingdawork/dsh-plugin-vault) · [空港](https://github.com/lingdawork/dsh-plugin-skyport)；一次装齐五个面板可用元包 `@lingda-ai/dsh-plugin-skyport-kit`。链路 `dsh-plugin-hublink` 需接 Hub，单独装。
 
 ## 设置
 
@@ -235,7 +237,7 @@ curl -s http://127.0.0.1:<端口>/dsh-tower/api?counts=1 \
 ## 装不上？进群
 
 - 微信搜一搜公众号 **「林正深研」**（ID `linzhengview`），关注后回复 **「群」** 拿入群方式（公众号码是静态码，不会过期）
-- 用法问题请开 [Discussions](https://github.com/lingda-ai/dsh-desktop/discussions)，答案能被搜到，不用在群里反复问
+- 用法问题请开 [Discussions](https://github.com/lingdawork/dsh-desktop/discussions)，答案能被搜到，不用在群里反复问
 
 ## 给开发者
 

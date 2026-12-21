@@ -1,15 +1,15 @@
 {
   "name": "dsh-plugin-tower",
-  "version": "0.12.16",
+  "version": "0.12.17",
   "description": "Tower: a local control tower for live agents in the right sidebar — goals, background jobs, schedules and the interventions they need.",
   "author": "LingDaAi (lingda-ai)",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/lingda-ai/dsh-plugin-tower.git"
+    "url": "git+https://github.com/lingdawork/dsh-plugin-tower.git"
   },
-  "homepage": "https://github.com/lingda-ai/dsh-plugin-tower#readme",
+  "homepage": "https://github.com/lingdawork/dsh-plugin-tower#readme",
   "bugs": {
-    "url": "https://github.com/lingda-ai/dsh-plugin-tower/issues"
+    "url": "https://github.com/lingdawork/dsh-plugin-tower/issues"
   },
   "type": "module",
   "main": "./index.js",
