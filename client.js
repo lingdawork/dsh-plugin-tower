@@ -153,6 +153,9 @@ window.__ModuleLoader__.load({
         'act.snoozeHint': '30 分钟内不再提示（只存在本机）',
         'snooze.note': '已稍后 {n}',
         'job.log': '日志',
+        'job.takeover': '接手',
+        'job.takeoverHint': '把一句查因/复跑指令直接发回这个会话，不用切过去',
+        'job.takeoverPrompt': '刚才那条后台作业失败了：{label}。先用它的日志确认失败原因，再判断是重跑还是换做法；需要我做什么直接说。',
         'job.logEmpty': '（这段没有输出）',
         'job.logLeft': '仅显示最后 {n}',
         'job.logLossy': '更早的输出已被丢弃',
@@ -404,6 +407,9 @@ window.__ModuleLoader__.load({
         'act.snoozeHint': 'Hide for 30 minutes (stored on this machine only)',
         'snooze.note': '{n} snoozed',
         'job.log': 'Log',
+        'job.takeover': 'Take over',
+        'job.takeoverHint': 'Send a diagnose/rerun instruction back to this session without switching',
+        'job.takeoverPrompt': 'That background job just failed: {label}. Read its log first to pin down why, then decide between rerunning and changing approach; tell me what you need.',
         'job.logEmpty': '(no output in this range)',
         'job.logLeft': 'last {n} only',
         'job.logLossy': 'earlier output dropped',
@@ -2004,6 +2010,62 @@ window.__ModuleLoader__.load({
         )
       }
 
+      /**
+       * 失败作业的「接手」：把一句查因/复跑指令直接发回那个会话。
+       * 和待处置里的接手走同一条路（session.prompt），省掉「切过去、再描述一遍失败的是哪条」。
+       */
+      function JobTakeover(props) {
+        const action = props.action
+        const job = props.job
+        const key = 'jobprompt:' + job.id
+        const [draft, setDraft] = React.useState(null)
+        const busy = action.pending === key
+        const draftText = draft === null ? '' : String(draft)
+        async function sendDraft() {
+          if (busy || draftText.trim().length === 0) return
+          const ok = await action.run(key, { action: 'session.prompt', sessionId: props.sessionId, text: draftText.trim() })
+          if (ok) setDraft(null)
+        }
+        if (draft === null) {
+          return h(
+            Button,
+            {
+              tone: 'accent',
+              title: t('job.takeoverHint'),
+              onClick: () => setDraft(t('job.takeoverPrompt', { label: job.label || job.id })),
+            },
+            t('job.takeover'),
+          )
+        }
+        return h(
+          'div',
+          { className: 'twr-handoff' },
+          h('textarea', {
+            className: 'twr-handoff__box',
+            value: draftText,
+            rows: 2,
+            autoFocus: true,
+            disabled: busy,
+            placeholder: t('act.takeoverHint'),
+            onChange: (event) => setDraft(event.target.value),
+            onKeyDown: (event) => {
+              if (event.key === 'Enter' && !event.shiftKey) {
+                event.preventDefault()
+                sendDraft()
+              }
+              if (event.key === 'Escape') setDraft(null)
+            },
+          }),
+          h(
+            'div',
+            { className: 'twr-handoff__row' },
+            h(Button, { tone: 'accent', disabled: busy || draftText.trim().length === 0, onClick: sendDraft }, busy ? t('handoff.sending') : t('handoff.send')),
+            h(Button, { tone: 'ghost', disabled: busy, onClick: () => setDraft(null) }, t('act.cancel')),
+            h('span', { className: 'twr-handoff__hint' }, t('handoff.hint')),
+          ),
+        )
+      }
+
       function AttentionItem(props) {
         const item = props.item
         const action = props.action
@@ -3425,6 +3487,9 @@ window.__ModuleLoader__.load({
                               },
                               t('job.log'),
                             ),
+                            row.job.status === 'failed' && canPrompt
+                              ? h(JobTakeover, { job: row.job, sessionId: row.flight.sessionId, action })
+                              : null,
                             row.job.status === 'running' || row.job.status === 'stopping'
                               ? h(
                                   Button,

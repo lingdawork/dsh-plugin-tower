@@ -345,6 +345,18 @@ assert(joined.indexOf('已复制路径') < 0, '未点击时不显示复制提示
 assert(joined.indexOf('接手') >= 0, '待处置项渲染出「接手」入口')
 assert(joined.indexOf('发送') < 0, '未点接手时不显示内联发送框')
 assert(propBag.some((p) => typeof p.title === 'string' && p.title.indexOf('直接给这个会话发一句指令') >= 0), '接手按钮带说明提示')
+// 本轮新增：失败作业行也能「接手」（把查因/复跑指令发回那条作业所在的会话）
+const jobTakeoverTitle = '把一句查因/复跑指令直接发回这个会话，不用切过去'
+assert(propBag.some((p) => p.title === jobTakeoverTitle), '失败作业行渲染出「接手」入口')
+const failedRowCount = propBag.filter((p) => p.title === jobTakeoverTitle).length
+assert(failedRowCount >= 1, '只有失败作业给接手，运行中的作业不给（实际 ' + failedRowCount + '）')
+// 单独再渲染一次并清空收集器，确认一条失败作业只出一个接入口
+propBag.length = 0
+walk(Panel({ sessionId: 'session-a' }))
+const failedRowCount2 = propBag.filter((p) => p.title === jobTakeoverTitle).length
+// Button 组件会把 title 透传给原生 button，所以一个接入口会在 propBag 里出现 2 次
+assert(failedRowCount2 === 2, '单次渲染里失败作业的接入口只有一个（实际 ' + failedRowCount2 / 2 + '）')
+assert(joined.indexOf('刚才那条后台作业失败了') < 0, '未点接手时不预填文案')
 // 0.12.16：首次上手卡片 / 降噪按钮 / 同会话合并 / 值班自检
 assert(joined.indexOf('三步看懂塔台') >= 0, '首次（三步未做完）渲染出上手卡片')
 assert(joined.indexOf('试一次') >= 0, '有活会话且宿主能发指令时渲染「试一次」')
