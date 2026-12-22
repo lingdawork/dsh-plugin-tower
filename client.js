@@ -72,6 +72,17 @@ window.__ModuleLoader__.load({
         'report.window': '最近 {n} 小时',
         'report.note': '把这段时间压成一页，可直接贴进周报或交接群',
         'report.shareHtml': '分享 HTML',
+        'section.weekly': '本周小结',
+        'weekly.loading': '生成中…',
+        'weekly.failed': '生成失败',
+        'weekly.preview': '预览',
+        'weekly.hidePreview': '收起预览',
+        'weekly.copy': '复制',
+        'weekly.download': '下载 .md',
+        'weekly.copied': '已复制',
+        'weekly.window': '最近 7 天',
+        'weekly.shareHtml': '分享 HTML',
+        'weekly.note': '纯本地：最近 7 天放行了多少、什么卡最久，一页可直接贴周报',
         'section.audit': '审计',
         'audit.on': '记录中',
         'audit.off': '未开启',
@@ -326,6 +337,17 @@ window.__ModuleLoader__.load({
         'report.window': 'last {n}h',
         'report.note': 'one page you can paste into a weekly report or handoff',
         'report.shareHtml': 'Share HTML',
+        'section.weekly': 'This week',
+        'weekly.loading': 'generating…',
+        'weekly.failed': 'generation failed',
+        'weekly.preview': 'Preview',
+        'weekly.hidePreview': 'Hide preview',
+        'weekly.copy': 'Copy',
+        'weekly.download': 'Download .md',
+        'weekly.copied': 'copied',
+        'weekly.window': 'last 7 days',
+        'weekly.shareHtml': 'Share HTML',
+        'weekly.note': 'Purely local: what shipped and what dragged over the last 7 days — one page for your weekly update',
         'section.audit': 'Audit',
         'audit.on': 'recording',
         'audit.off': 'off',
@@ -2358,6 +2380,15 @@ window.__ModuleLoader__.load({
           delta: '',
           error: '',
         })
+        const [weekly, setWeekly] = React.useState({
+          loading: false,
+          loaded: false,
+          markdown: '',
+          generatedAt: 0,
+          showPreview: false,
+          copied: false,
+          error: '',
+        })
         const [audit, setAudit] = React.useState({
           loading: false,
           loaded: false,
@@ -2678,6 +2709,7 @@ window.__ModuleLoader__.load({
         const historyExpanded = sectionOpen('history', false)
         const auditExpanded = sectionOpen('audit', false)
         const reportExpanded = sectionOpen('report', false)
+        const weeklyExpanded = sectionOpen('weekly', false)
 
         const loadReport = React.useCallback(async () => {
           setReport((prev) => Object.assign({}, prev, { loading: true, error: '' }))
@@ -2788,6 +2820,94 @@ window.__ModuleLoader__.load({
         React.useEffect(() => {
           if (reportExpanded && !report.loaded && !report.loading) loadReport()
         }, [reportExpanded, report.loaded, report.loading, loadReport])
+
+        const loadWeekly = React.useCallback(async () => {
+          setWeekly((prev) => Object.assign({}, prev, { loading: true, error: '' }))
+          try {
+            const response = await fetch(API + '?weekly=1', { cache: 'no-store', headers: { accept: 'application/json' } })
+            const data = await response.json().catch(() => null)
+            if (!data || data.ok !== true) throw new Error((data && data.error) || 'HTTP ' + response.status)
+            setWeekly((prev) =>
+              Object.assign({}, prev, {
+                loading: false,
+                loaded: true,
+                markdown: String(data.markdown || ''),
+                generatedAt: Number(data.generatedAt) || Date.now(),
+                error: '',
+              }),
+            )
+          } catch (error) {
+            setWeekly((prev) =>
+              Object.assign({}, prev, {
+                loading: false,
+                loaded: true,
+                error: String(error && error.message ? error.message : error),
+              }),
+            )
+          }
+        }, [])
+
+        function shareWeeklyHtml() {
+          try {
+            const link = document.createElement('a')
+            link.href = API + '?weekly=1&format=html'
+            link.download = 'tower-weekly-' + new Date(weekly.generatedAt || Date.now()).toISOString().slice(0, 10) + '.html'
+            document.body.appendChild(link)
+            link.click()
+            link.remove()
+          } catch {
+            /* 下载失败不影响面板 */
+          }
+        }
+
+        async function downloadWeekly() {
+          try {
+            const response = await fetch(API + '?weekly=1', { cache: 'no-store', headers: { accept: 'application/json' } })
+            const data = await response.json().catch(() => null)
+            const md = (data && data.ok && String(data.markdown || '')) || weekly.markdown || ''
+            const at = (data && Number(data.generatedAt)) || weekly.generatedAt || Date.now()
+            if (data && data.ok) {
+              setWeekly((prev) =>
+                Object.assign({}, prev, { markdown: String(data.markdown || ''), generatedAt: Number(data.generatedAt) || prev.generatedAt, error: '' }),
+              )
+            }
+            const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' })
+            const url = URL.createObjectURL(blob)
+            const link = document.createElement('a')
+            link.href = url
+            link.download = 'tower-weekly-' + new Date(at).toISOString().slice(0, 10) + '.md'
+            document.body.appendChild(link)
+            link.click()
+            link.remove()
+            window.setTimeout(() => URL.revokeObjectURL(url), 2000)
+          } catch {
+            /* 下载失败不影响面板 */
+          }
+        }
+
+        async function copyWeekly() {
+          try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              let md = weekly.markdown || ''
+              try {
+                const response = await fetch(API + '?weekly=1', { cache: 'no-store', headers: { accept: 'application/json' } })
+                const data = await response.json().catch(() => null)
+                if (data && data.ok && String(data.markdown || '')) md = String(data.markdown)
+              } catch {
+                /* 取不到新报告就复制已有的 */
+              }
+              navigator.clipboard.writeText(md)
+              setWeekly((prev) => Object.assign({}, prev, { copied: true }))
+              window.setTimeout(() => setWeekly((prev) => Object.assign({}, prev, { copied: false })), 1400)
+            }
+          } catch {
+            /* 复制失败不影响面板 */
+          }
+        }
+
+        React.useEffect(() => {
+          if (weeklyExpanded && !weekly.loaded && !weekly.loading) loadWeekly()
+        }, [weeklyExpanded, weekly.loaded, weekly.loading, loadWeekly])
 
         const loadAudit = React.useCallback(async (withVerify) => {
           setAudit((prev) => Object.assign({}, prev, { loading: true, error: '' }))
@@ -3972,6 +4092,72 @@ window.__ModuleLoader__.load({
                           ? h('div', { style: { fontSize: 9.5, color: T.text2, lineHeight: 1.5 } }, report.delta)
                           : null,
                         h('div', { style: { fontSize: 9.5, color: T.faint, lineHeight: 1.5 } }, t('report.note')),
+                      )
+                : null,
+            ),
+
+            // ⑦b 本周小结（最近 7 天：放行了什么、什么卡最久）
+            h(
+              Section,
+              {
+                title: t('section.weekly'),
+                count: 0,
+                kind: 'schedules',
+                trailing: h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'twr-plus',
+                    title: weeklyExpanded ? t('act.collapse') : t('act.expand'),
+                    onClick: () => toggleSection('weekly', false),
+                  },
+                  weeklyExpanded ? '−' : '+',
+                ),
+              },
+              weeklyExpanded
+                ? weekly.loading && !weekly.loaded
+                  ? h('div', { style: { padding: '2px 0' } }, h(Skeleton, null))
+                  : weekly.error
+                    ? h('div', { style: { fontSize: 10.5, color: T.bad, lineHeight: 1.5 } }, t('weekly.failed') + t('punct.colon') + weekly.error)
+                    : h(
+                        'div',
+                        { style: { display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 } },
+                        h(
+                          'div',
+                          { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 10, color: T.faint, flexWrap: 'wrap' } },
+                          h('span', { className: 'twr-num' }, t('weekly.window')),
+                          h('span', { className: 'twr-num' }, weekly.generatedAt ? formatClock(weekly.generatedAt) : ''),
+                          h('span', { style: { flex: 1 } }),
+                          h(
+                            Button,
+                            {
+                              tone: 'ghost',
+                              onClick: () => setWeekly((prev) => Object.assign({}, prev, { showPreview: !prev.showPreview })),
+                            },
+                            weekly.showPreview ? t('weekly.hidePreview') : t('weekly.preview'),
+                          ),
+                          h(Button, { tone: 'ghost', onClick: copyWeekly }, weekly.copied ? t('weekly.copied') : t('weekly.copy')),
+                          h(Button, { tone: 'ghost', onClick: shareWeeklyHtml }, t('weekly.shareHtml')),
+                          h(Button, { tone: 'accent', onClick: downloadWeekly }, t('weekly.download')),
+                        ),
+                        weekly.showPreview
+                          ? h(
+                              'div',
+                              {
+                                className: 'twr-md',
+                                style: {
+                                  maxHeight: 300,
+                                  overflowY: 'auto',
+                                  padding: '9px 10px',
+                                  borderRadius: 8,
+                                  border: '1px solid ' + T.border,
+                                  background: T.surface,
+                                },
+                              },
+                              renderReportMarkdown(weekly.markdown),
+                            )
+                          : null,
+                        h('div', { style: { fontSize: 9.5, color: T.faint, lineHeight: 1.5 } }, t('weekly.note')),
                       )
                 : null,
             ),

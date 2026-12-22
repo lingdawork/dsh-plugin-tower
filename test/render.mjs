@@ -281,7 +281,7 @@ const fakeStore = {
 }
 
 // 预置折叠状态：让「审计」分区默认展开，才能看到策略行
-fakeWindow.localStorage.setItem('dsh-tower.sections.v1', JSON.stringify({ audit: true }))
+fakeWindow.localStorage.setItem('dsh-tower.sections.v1', JSON.stringify({ audit: true, weekly: true }))
 
 const t = mod.__test.makeT('zh')
 const Panel = mod.__test.makePanel({ get: () => null }, t, fakeStore)
@@ -317,6 +317,8 @@ assert(joined.indexOf('日志') >= 0, '渲染出日志入口')
 assert(joined.indexOf('终止') >= 0, '渲染出终止按钮')
 assert(joined.indexOf('每日站会纪要') >= 0, '渲染出定时任务')
 assert(joined.indexOf('立即执行') >= 0, '渲染出立即执行')
+assert(joined.indexOf('本周小结') >= 0, '渲染出本周小结分区')
+assert(joined.indexOf('最近 7 天') >= 0 && joined.indexOf('一页可直接贴周报') >= 0, '本周小结展开后有窗口与说明')
 assert(joined.indexOf('子代理') >= 0, '渲染出子代理标记')
 assert(joined.indexOf('无目标') >= 0, '渲染出无目标标记')
 assert(joined.indexOf('建目标') >= 0, '无目标卡片给出「建目标」入口')

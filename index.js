@@ -47,6 +47,10 @@ const HISTORY_LIMIT = 20
 const HISTORY_WINDOW_MS = 24 * 60 * 60 * 1000
 const HISTORY_SCAN_SESSIONS = 12
 
+/** 本周小结：最近 7 天、最多扫描 60 个会话（只读，按 revision 缓存），宁可多扫也别漏掉一周里的作业。 */
+const WEEK_SCAN_SESSIONS = 60
+const WEEK_SPAN_MS = 7 * 24 * 60 * 60 * 1000
+
 /** 「有目标在跑、但这么久没有事件」→ 视为可能空转。20 分钟是保守值。 */
 const IDLE_MS = 20 * 60 * 1000
 /**
@@ -1015,7 +1019,7 @@ function buildReportHtmlDocument(markdown, meta) {
     '<!doctype html>',
     '<html lang="zh-CN"><head><meta charset="utf-8" />',
     '<meta name="viewport" content="width=device-width, initial-scale=1" />',
-    '<title>值守报告 · ' + escapeHtml(meta.generatedAt) + '</title>',
+    '<title>' + escapeHtml((meta.title || '值守报告') + ' · ' + meta.generatedAt) + '</title>',
     '<style>',
     ':root { color-scheme: light dark; }',
     '* { box-sizing: border-box; }',
@@ -1125,6 +1129,278 @@ async function collectDailyActivity(ctx, now, days) {
   const rows = order.map((key) => buckets.get(key))
   const total = rows.reduce((sum, row) => sum + row.total, 0)
   return { ok: true, days: rows, total, scanned, readable }
+}
+
+/**
+ * 本周小结用的原始数据：最近 7 天内已收口的后台作业（跨会话只读）。
+ * 与逐日趋势同一口径（扫描最近 WEEK_SCAN_SESSIONS 个会话、按持久化 revision 缓存），
+ * 所以它是「这段时间活跃度」的保守下界，而不是全量账本。
+ */
+async function collectWeekJobs(ctx, now) {
+  const persistence = service(ctx, 'sessionPersistence')
+  if (!persistence || typeof persistence.list !== 'function' || typeof persistence.open !== 'function') {
+    return { ok: false, error: '会话持久化服务不可用', jobs: [], scanned: 0, readable: 0 }
+  }
+  const snaps = await persistence.list()
+  if (!Array.isArray(snaps)) return { ok: false, error: '会话列表不可用', jobs: [], scanned: 0, readable: 0 }
+  const since = now - WEEK_SPAN_MS
+  const candidates = [...snaps]
+    .sort((a, b) => (Number(b.header.createdAt) || 0) - (Number(a.header.createdAt) || 0))
+    .slice(0, WEEK_SCAN_SESSIONS)
+  let scanned = 0
+  let readable = 0
+  const jobs = []
+  for (const snap of candidates) {
+    scanned += 1
+    try {
+      const found = await scanSessionJobs(persistence, snap)
+      readable += 1
+      for (const job of found) {
+        if (!job.finishedAt || job.finishedAt < since || job.finishedAt > now + 60000) continue
+        jobs.push(job)
+      }
+    } catch {
+      /* 单个会话读不到就跳过，结论里如实标注 scanned/readable */
+    }
+  }
+  jobs.sort((a, b) => b.finishedAt - a.finishedAt)
+  return { ok: true, jobs, scanned, readable }
+}
+
+/** 读本周审计记录（如果审计日志存在）；坏行跳过，不因为一行坏了整份周报失败。 */
+function readAuditWindow(since) {
+  let lines = []
+  try {
+    lines = readFileSync(AUDIT_LOG_FILE, 'utf8').split('\n').filter(Boolean)
+  } catch {
+    return []
+  }
+  const entries = []
+  for (const line of lines) {
+    try {
+      const record = JSON.parse(line)
+      if (Number(record.at) >= since && record.at <= Date.now() + 60000) entries.push(record)
+    } catch {
+      /* 坏行跳过 */
+    }
+  }
+  return entries
+}
+
+/** 时长给人看：秒 / 分秒 / 小时分。报告专用。 */
+function formatSpan(ms) {
+  const total = Math.max(0, Math.round((Number(ms) || 0) / 1000))
+  if (total < 60) return total + ' 秒'
+  const minutes = Math.floor(total / 60)
+  if (minutes < 60) return minutes + ' 分 ' + (total % 60) + ' 秒'
+  return Math.floor(minutes / 60) + ' 小时 ' + (minutes % 60) + ' 分'
+}
+
+const HUMAN_ACTION_VERBS = ['resume', 'prompt', 'run', 'complete', 'pause', 'kill']
+
+/**
+ * 「本周放行 / 卡最久」小结：纯本地、最近 7 天。
+ * - 放行：后台作业正常收口（completed）+ 你点过的人工处置（审计里 resume/prompt/run/complete/pause/kill）
+ * - 卡最久：本周耗时最长的 3 条已收口作业
+ * - 失败热点：按作业名聚合的失败次数 Top 3
+ * 不读对话内容、不写盘（除非审计本来就在记）。
+ */
+async function buildWeeklyReport(ctx, nowArg) {
+  const now = Number(nowArg) || Date.now()
+  const week = await collectWeekJobs(ctx, now)
+  const jobs = week.jobs
+  const totals = { completed: 0, failed: 0, killed: 0, other: 0, total: jobs.length }
+  for (const job of jobs) {
+    if (job.status === 'completed') totals.completed += 1
+    else if (job.status === 'failed') totals.failed += 1
+    else if (job.status === 'killed') totals.killed += 1
+    else totals.other += 1
+  }
+  const slowest = jobs
+    .filter((job) => Number(job.durationMs) > 0)
+    .sort((a, b) => Number(b.durationMs) - Number(a.durationMs))
+    .slice(0, 3)
+  const failureMap = new Map()
+  for (const job of jobs) {
+    if (job.status !== 'failed') continue
+    const key = String(job.label || '（未命名作业）')
+    const prev = failureMap.get(key)
+    if (!prev) failureMap.set(key, { label: key, count: 1, lastAt: job.finishedAt || 0, cwdName: job.cwdName || '', detail: job.detail || '' })
+    else {
+      prev.count += 1
+      if ((job.finishedAt || 0) > prev.lastAt) {
+        prev.lastAt = job.finishedAt || 0
+        prev.cwdName = job.cwdName || prev.cwdName
+        prev.detail = job.detail || prev.detail
+      }
+    }
+  }
+  const failures = Array.from(failureMap.values()).sort((a, b) => b.count - a.count || b.lastAt - a.lastAt).slice(0, 3)
+  const auditEntries = readAuditWindow(now - WEEK_SPAN_MS)
+  const human = {}
+  for (const verb of HUMAN_ACTION_VERBS) human[verb] = 0
+  for (const entry of auditEntries) {
+    if (entry.verb in human) human[entry.verb] += 1
+  }
+  const humanTotal = HUMAN_ACTION_VERBS.reduce((sum, verb) => sum + human[verb], 0)
+  const humanRelease = human.resume + human.prompt + human.run + human.complete
+
+  const days = []
+  const bucketByDay = new Map()
+  for (let i = 6; i >= 0; i -= 1) {
+    const key = dayOf(now - i * 86400000)
+    const bucket = { date: key, completed: 0, failed: 0, killed: 0, other: 0, total: 0 }
+    days.push(bucket)
+    bucketByDay.set(key, bucket)
+  }
+  for (const job of jobs) {
+    const bucket = bucketByDay.get(dayOf(job.finishedAt))
+    if (!bucket) continue
+    bucket.total += 1
+    if (job.status === 'completed') bucket.completed += 1
+    else if (job.status === 'failed') bucket.failed += 1
+    else if (job.status === 'killed') bucket.killed += 1
+    else bucket.other += 1
+  }
+
+  const lines = []
+  lines.push('# 本周小结 · ' + dayOf(now - 6 * 86400000).slice(5) + ' ~ ' + dayOf(now).slice(5))
+  lines.push('')
+  lines.push('- 范围：最近 7 天（' + dayOf(now - 6 * 86400000) + ' 至 ' + dayOf(now) + '，本地时间）')
+  lines.push('- 塔台版本：' + PLUGIN_VERSION)
+  lines.push('')
+
+  lines.push('## 一、本周放行')
+  if (!week.ok) {
+    lines.push('')
+    lines.push('- 无（' + oneLine(week.error, 80) + '）')
+  } else if (totals.total === 0) {
+    lines.push('')
+    lines.push('- 本周没有已收口的后台作业（扫描了 ' + week.scanned + ' 个会话）')
+  } else {
+    lines.push('')
+    lines.push(
+      '- 后台作业：完成（放行）' + totals.completed + ' · 失败 ' + totals.failed + ' · 终止 ' + totals.killed + ' · 合计 ' + totals.total,
+    )
+  }
+  if (humanTotal === 0) {
+    lines.push('- 人工处置（本机审计）：无记录（审计默认关闭，开启后才统计你点过的继续 / 发指令 / 暂停 / 终止）')
+  } else {
+    lines.push(
+      '- 人工处置（本机审计）：放行 ' +
+        humanRelease +
+        ' 次（继续 ' +
+        human.resume +
+        ' · 发指令 ' +
+        human.prompt +
+        ' · 立即执行 ' +
+        human.run +
+        ' · 完成 ' +
+        human.complete +
+        '）· 暂停 ' +
+        human.pause +
+        ' · 终止 ' +
+        human.kill,
+    )
+  }
+  lines.push('')
+
+  lines.push('## 二、卡最久（本周耗时最长的 3 条）')
+  if (slowest.length === 0) {
+    lines.push('')
+    lines.push('- 本周没有可计算耗时的已收口作业')
+  } else {
+    lines.push('')
+    slowest.forEach((job, index) => {
+      lines.push(
+        '- ' +
+          (index + 1) +
+          '. ' +
+          formatSpan(job.durationMs) +
+          ' · ' +
+          oneLine(job.label || job.id, 80) +
+          ' · ' +
+          labelOf(JOB_LABELS, job.status) +
+          ' · ' +
+          oneLine(job.cwdName || '未命名工作区', 30),
+      )
+    })
+  }
+  lines.push('')
+
+  lines.push('## 三、失败热点（按作业名）')
+  if (failures.length === 0) {
+    lines.push('')
+    lines.push('- 本周没有失败的后台作业')
+  } else {
+    lines.push('')
+    for (const row of failures) {
+      lines.push(
+        '- ' +
+          oneLine(row.label, 80) +
+          ' × ' +
+          row.count +
+          ' · 最近 ' +
+          dayOf(row.lastAt).slice(5) +
+          ' ' +
+          clockOf(row.lastAt).slice(0, 5) +
+          ' · ' +
+          oneLine(row.cwdName || '未命名工作区', 30) +
+          (row.detail ? ' · ' + oneLine(row.detail, 60) : ''),
+      )
+    }
+  }
+  lines.push('')
+
+  lines.push('## 四、每日趋势（作业收口）')
+  if (!week.ok) {
+    lines.push('')
+    lines.push('- 无（' + oneLine(week.error, 80) + '）')
+  } else if (totals.total === 0) {
+    lines.push('')
+    lines.push('- 最近 7 天没有已收口的后台作业（扫描了 ' + week.scanned + ' 个会话）')
+  } else {
+    lines.push('')
+    const peak = Math.max(1, ...days.map((row) => row.total))
+    for (const row of days) {
+      const bar = row.total === 0 ? '·' : '▇'.repeat(Math.max(1, Math.round((row.total / peak) * 12)))
+      lines.push('- ' + row.date.slice(5) + '  ' + bar + ' ' + row.total + (row.failed > 0 ? '（失败 ' + row.failed + '）' : ''))
+    }
+    lines.push('- 合计 ' + totals.total + ' 条：完成 ' + totals.completed + ' · 失败 ' + totals.failed + ' · 终止 ' + totals.killed)
+  }
+  lines.push('')
+
+  lines.push('## 五、口径')
+  lines.push('')
+  lines.push(
+    '- 只读最近 ' +
+      (week.ok ? week.scanned : 0) +
+      ' 个会话里能读到的作业记录' +
+      (week.ok && week.readable < week.scanned ? '（其中 ' + (week.scanned - week.readable) + ' 个读取失败）' : '') +
+      '，是保守下界，不是全量账本；不读对话内容、不写盘。',
+  )
+  lines.push('- 人工处置来自本机审计日志（默认关闭）；作业耗时 = 作业收口时间 − 启动时间。')
+  lines.push('')
+
+  return {
+    ok: true,
+    generatedAt: now,
+    version: PLUGIN_VERSION,
+    markdown: lines.join('\n'),
+    totals,
+    days,
+    slowest: slowest.map((job) => ({
+      id: job.id,
+      label: job.label,
+      status: job.status,
+      durationMs: job.durationMs,
+      cwdName: job.cwdName,
+    })),
+    failures,
+    human: { total: humanTotal, release: humanRelease, ...human },
+    scanned: week.ok ? week.scanned : 0,
+    readable: week.ok ? week.readable : 0,
+  }
 }
 
 /**
@@ -2104,6 +2380,26 @@ async function handleRequest(ctx, req, res) {
         )
         return
       }
+      if (url.searchParams.has('weekly')) {
+        const weekly = await buildWeeklyReport(ctx)
+        if (url.searchParams.get('format') === 'html') {
+          const stamp = new Date(Number(weekly.generatedAt) || Date.now()).toISOString().slice(0, 19).replace(/[:T]/g, '-')
+          const body = buildReportHtmlDocument(weekly.markdown, {
+            title: '本周小结',
+            generatedAt: stamp,
+            version: weekly.version,
+          })
+          res.writeHead(200, {
+            'content-type': 'text/html; charset=utf-8',
+            'content-disposition': 'attachment; filename="tower-weekly-' + stamp + '.html"',
+            'cache-control': 'no-store',
+          })
+          res.end(body)
+          return
+        }
+        sendJson(res, 200, weekly)
+        return
+      }
       if (url.searchParams.has('report')) {
         const report = await buildShiftReport(ctx, url.searchParams.get('hours'))
         if (url.searchParams.get('format') === 'html') {
@@ -2218,4 +2514,4 @@ export function apply(ctx) {
  * 仅供本仓库的离线冒烟测试使用：不参与宿主装配。
  * 有了它，「快照形状」和「动作分发」可以在没有真机 boot 的情况下被断言。
  */
-export const __internal = { buildSnapshot, handleAction, collectAttention, suggestPromptFor, projectGoal, projectJob, isJobFailure, exitCodeOfDetail, handleRequest, readJobTail, recentActions, collectCapabilities, readGoalFromEvents, collectClosedGoals, readJobsFromEvents, collectJobHistory, collectDailyActivity, readOutputsFromEvents, outputPathsOfCall, patchPathsOf, OUTPUT_KIND_LABELS, IDLE_MS, auditStatus, auditVerify, appendAudit, buildShiftReport, readPolicy, normalizePolicy, maybeAutoPause, readLedgerCosts, noteSessionEvent, listPendingQuestions, PENDING_QUESTION_TTL, markdownToHtml, loadPolicy, TEAM_POLICY_FILE, resetPolicyCache }
+export const __internal = { buildSnapshot, handleAction, collectAttention, suggestPromptFor, projectGoal, projectJob, isJobFailure, exitCodeOfDetail, handleRequest, readJobTail, recentActions, collectCapabilities, readGoalFromEvents, collectClosedGoals, readJobsFromEvents, collectJobHistory, collectDailyActivity, readOutputsFromEvents, outputPathsOfCall, patchPathsOf, OUTPUT_KIND_LABELS, IDLE_MS, auditStatus, auditVerify, appendAudit, buildShiftReport, buildWeeklyReport, readPolicy, normalizePolicy, maybeAutoPause, readLedgerCosts, noteSessionEvent, listPendingQuestions, PENDING_QUESTION_TTL, markdownToHtml, loadPolicy, TEAM_POLICY_FILE, resetPolicyCache }
